@@ -1223,14 +1223,22 @@ router.get('/api/blog/posts/:id/thread', async (request, env) => {
   return json({ post: hydrateSocialPost(post), replies: replies.map(hydrateSocialPost) });
 });
 
-/* Public: create post / reply (open for now; auth required for non-replies in admin) */
+/* Create post (admin only) or reply (public) */
 router.post('/api/blog/posts', async (request, env) => {
   const body = await request.json();
   const content  = sanitizeText(body?.content, 2000);
   if (!content) return error(400, 'Content is required');
 
-  const replyTo  = body?.reply_to ? parseInt(body.reply_to) : null;
-  const author   = sanitizeText(body?.author || 'Carlo', 100);
+  /* Only a signed-in admin can start a post. Anyone else must reply to a real post. */
+  const replyTo  = Number(body?.reply_to) || null;
+  const denied   = await authMiddleware(request, env);
+  if (denied) {
+    if (!replyTo) return denied;
+    const parent = Number.isSafeInteger(replyTo) && replyTo > 0
+      && await env.DB.prepare('SELECT id FROM social_posts WHERE id = ?').bind(replyTo).first();
+    if (!parent) return error(401, 'Unauthorized');
+  }
+  const author   = replyTo ? 'Guest' : sanitizeText(body?.author || 'Carlo', 100);
   const location = sanitizeText(body?.location || '', 200);
 
   /* Parse hashtags from content */
